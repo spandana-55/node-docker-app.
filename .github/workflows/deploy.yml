@@ -1,0 +1,135 @@
+
+
+     
+name: Node.js Docker CI/CD to EC2
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Test Node.js Application
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Application Tests
+        run: npm test
+
+      - name: Build Node.js Application
+        run: npm run build --if-present
+
+  docker:
+    name: Build and Push Docker Image
+    runs-on: ubuntu-latest
+    needs: test
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to DockerHub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and Push Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/node-app:latest
+
+  deploy:
+    name: Deploy to AWS EC2
+    runs-on: ubuntu-latest
+    needs: docker
+    timeout-minutes: 15
+
+    steps:
+      - name: Deploy Application to EC2
+        uses: appleboy/ssh-action@v1.2.2
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          timeout: 30s
+          command_timeout: 5m
+          envs: DOCKERHUB_USERNAME,DOCKERHUB_TOKEN
+          script: |
+            set -Eeuo pipefail
+
+            IMAGE="$DOCKERHUB_USERNAME/node-app:latest"
+
+            echo "Logging in to DockerHub..."
+            echo "$DOCKERHUB_TOKEN" | docker login \
+              -u "$DOCKERHUB_USERNAME" --password-stdin
+
+            echo "Pulling latest Docker image..."
+            docker pull "$IMAGE"
+
+            rollback() {
+              status=$?
+              if [ "$status" -ne 0 ]; then
+                echo "Deployment failed. Rolling back..."
+                docker rm -f node-app || true
+
+                if docker container inspect node-app-previous \
+                  >/dev/null 2>&1; then
+                  docker rename node-app-previous node-app
+                  docker start node-app
+                  echo "Previous application restored."
+                fi
+              fi
+              exit "$status"
+            }
+
+            trap rollback EXIT
+
+            docker rm -f node-app-previous || true
+
+            if docker container inspect node-app \
+              >/dev/null 2>&1; then
+              docker stop node-app
+              docker rename node-app node-app-previous
+            fi
+
+            echo "Starting new application..."
+
+            docker run -d \
+              --name node-app \
+              --restart unless-stopped \
+              -p 80:3000 \
+              "$IMAGE"
+
+            echo "Deployment successful!"
+
+            docker rm -f node-app-previous || true
+
+            trap - EXIT
+
+     
+           
