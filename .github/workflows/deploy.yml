@@ -1,6 +1,4 @@
 
-
-     
 name: Node.js Docker CI/CD to EC2
 
 on:
@@ -20,12 +18,12 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Node.js
-  uses: actions/setup-node@v4
-  with:
-    node-version: '20'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
 
-      -name: Install Dependencies
-  run: npm install
+      - name: Install Dependencies
+        run: npm install
 
       - name: Run Application Tests
         run: npm test
@@ -130,5 +128,9 @@ jobs:
 
             trap - EXIT
 
-     
-           
+
+
+
+    
+    
+  
