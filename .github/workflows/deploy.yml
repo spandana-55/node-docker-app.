@@ -180,9 +180,9 @@ jobs:
               exit 1
             fi
 
-      - name: Report Deployment Failure
+            - name: Report Deployment Failure
         if: failure()
-        run: echo "ERROR: EC2 deployment failed!"
+        run: 'echo "ERROR: EC2 deployment failed!"'
 
 
            
