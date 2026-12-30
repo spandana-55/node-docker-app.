@@ -1,5 +1,7 @@
 const http = require('http');
 
+const PORT = process.env.PORT || 3000;
+
 const server = http.createServer((req, res) => {
   res.writeHead(200, {
     'Content-Type': 'text/plain'
@@ -8,6 +10,7 @@ const server = http.createServer((req, res) => {
   res.end('Hello! Node.js Docker CI/CD Application is Running!');
 });
 
-server.listen(3000, () => {
-  console.log('Server running on port 3000');
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Server running on port ${PORT}`);
 });
+
