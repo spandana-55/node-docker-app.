@@ -1,4 +1,4 @@
-name: Node.js Docker CI/CD to EC2
+name: "Node.js Docker CI/CD to EC2"
 
 on:
   push:
@@ -44,7 +44,8 @@ jobs:
 
       - name: Report Test Failure
         if: failure()
-        run: echo "ERROR: Testing stage failed!"
+        run: |
+          echo "ERROR: Testing stage failed!"
 
 
   # ==========================================
@@ -97,7 +98,8 @@ jobs:
 
       - name: Report Docker Build Failure
         if: failure()
-        run: echo "ERROR: Docker build or push failed!"
+        run: |
+          echo "ERROR: Docker build or push failed!"
 
 
   # ==========================================
@@ -122,95 +124,72 @@ jobs:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USERNAME }}
           key: ${{ secrets.EC2_SSH_KEY }}
-
           timeout: 30s
           command_timeout: 5m
-
           envs: DOCKERHUB_USERNAME,DOCKERHUB_TOKEN,IMAGE_TAG
 
           script: |
             set -Eeuo pipefail
 
             IMAGE="$DOCKERHUB_USERNAME/node-app:$IMAGE_TAG"
-
             PREVIOUS_IMAGE=""
 
-            # ==================================
             # ROLLBACK FUNCTION
-            # ==================================
             rollback() {
               STATUS="${1:-1}"
-
               trap - ERR
 
-              echo "ERROR: Deployment failed!"
-              echo "Starting rollback..."
+              echo "Deployment failed. Starting rollback..."
 
               docker rm -f node-app >/dev/null 2>&1 || true
 
               if [ -n "$PREVIOUS_IMAGE" ]; then
+                echo "Restoring previous image..."
 
-                echo "Restoring previous image: $PREVIOUS_IMAGE"
-
-                if docker run -d \
+                docker run -d \
                   --name node-app \
                   --restart unless-stopped \
                   -p 80:3000 \
-                  "$PREVIOUS_IMAGE"; then
+                  "$PREVIOUS_IMAGE" || {
+                    echo "ERROR: Rollback failed!"
+                    exit "$STATUS"
+                  }
 
-                  echo "Previous application restored."
-
-                else
-                  echo "ERROR: Rollback failed!"
-                fi
-
+                echo "Previous application restored."
               else
-                echo "No previous image available for rollback."
+                echo "No previous image available."
               fi
 
               exit "$STATUS"
             }
 
-            # Automatically rollback on command failures
             trap 'rollback $?' ERR
 
-            # ==================================
             # DOCKERHUB LOGIN
-            # ==================================
             echo "Logging in to DockerHub..."
 
             echo "$DOCKERHUB_TOKEN" | docker login \
               --username "$DOCKERHUB_USERNAME" \
               --password-stdin
 
-            # ==================================
-            # PULL NEW IMAGE
-            # ==================================
-            echo "Pulling new Docker image..."
+            # PULL IMAGE
+            echo "Pulling Docker image..."
 
             docker pull "$IMAGE"
 
-            echo "Logging out from DockerHub..."
-
             docker logout
 
-            # ==================================
             # SAVE PREVIOUS IMAGE
-            # ==================================
             if docker container inspect node-app >/dev/null 2>&1; then
-
               PREVIOUS_IMAGE=$(docker inspect \
                 --format='{{.Config.Image}}' node-app)
 
               echo "Previous image: $PREVIOUS_IMAGE"
 
               docker rm -f node-app
-
             fi
 
-            # ==================================
             # START NEW APPLICATION
-            # ==================================
             echo "Starting new application..."
 
             docker run -d \
@@ -219,44 +198,29 @@ jobs:
               -p 80:3000 \
               "$IMAGE"
 
-            # ==================================
-            # APPLICATION HEALTH CHECK
-            # ==================================
+            # HEALTH CHECK
             echo "Checking application health..."
 
             HEALTHY=false
 
             for i in $(seq 1 12); do
-
-              if curl -fsS \
-                http://127.0.0.1/health >/dev/null; then
-
+              if curl -fsS http://127.0.0.1/health >/dev/null; then
                 HEALTHY=true
                 echo "Application is healthy!"
                 break
-
               fi
 
-              echo "Waiting for application... Attempt $i/12"
-
+              echo "Waiting for application: Attempt $i/12"
               sleep 5
-
             done
 
-            # ==================================
-            # ROLLBACK IF HEALTH CHECK FAILS
-            # ==================================
+            # ROLLBACK ON HEALTH CHECK FAILURE
             if [ "$HEALTHY" != true ]; then
-
-              echo "ERROR: Application health check failed!"
-
+              echo "Health check failed!"
               rollback 1
-
             fi
 
-            # ==================================
             # DEPLOYMENT SUCCESS
-            # ==================================
             trap - ERR
 
             echo "================================"
@@ -266,4 +230,5 @@ jobs:
 
       - name: Report Deployment Failure
         if: failure()
-        run: echo "ERROR: EC2 deployment failed!"
+        run: |
+          echo "ERROR: EC2 deployment failed!"
