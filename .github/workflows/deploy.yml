@@ -43,7 +43,8 @@ jobs:
 
       - name: Report Test Failure
         if: failure()
-        run: echo "ERROR: Testing stage failed!"
+        run: |
+          echo "ERROR: Testing stage failed!"
 
   # ==========================================
   # STAGE 2: BUILD AND PUSH DOCKER IMAGE
@@ -95,7 +96,8 @@ jobs:
 
       - name: Report Docker Build Failure
         if: failure()
-        run: echo "ERROR: Docker build or push failed!"
+        run: |
+          echo "ERROR: Docker build or push failed!"
 
   # ==========================================
   # STAGE 3: DEPLOY APPLICATION TO AWS EC2
@@ -203,9 +205,30 @@ jobs:
               sleep 5
             done
 
-            if [
-   
-    
+            if [ "$HEALTHY" != "true" ]; then
+              echo "ERROR: Application health check failed!"
+              rollback 1
+            fi
+
+            trap - ERR
+
+            echo "Deployment completed successfully!"
+
+      - name: Report Deployment Failure
+        if: failure()
+        run: |
+          echo "ERROR: Deployment to AWS EC2 failed!"
+
+
+       
+
+ 
+ 
+           
+
+            
+
+         
         
        
             
