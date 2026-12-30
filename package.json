@@ -2,9 +2,9 @@
   "name": "node-docker-app",
   "version": "1.0.0",
   "description": "Node.js application with Docker CI/CD and AWS EC2 deployment",
-  "main": "app.js",
+  "main": "server.js",
   "scripts": {
-    "start": "node app.js",
+    "start": "node server.js",
     "test": "node --test",
     "build": "echo \"Build completed successfully\""
   },
@@ -12,3 +12,4 @@
     "express": "^4.21.2"
   }
 }
+
