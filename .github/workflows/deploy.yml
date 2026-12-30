@@ -1,3 +1,4 @@
+
 name: Node.js Docker CI/CD to EC2
 
 on:
@@ -6,8 +7,18 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deployment
+  cancel-in-progress: false
+
 jobs:
-  # Stage 1: Test Node.js Application
+
+  # ==========================================
+  # STAGE 1: TEST NODE.JS APPLICATION
+  # ==========================================
   test:
     name: Test Node.js Application
     runs-on: ubuntu-latest
@@ -21,9 +32,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: npm
 
       - name: Install Dependencies
-        run: npm install
+        run: npm ci
 
       - name: Run Application Tests
         run: npm test
@@ -33,9 +45,12 @@ jobs:
 
       - name: Report Test Failure
         if: failure()
-        run: 'echo "ERROR: Testing stage failed!"'
+        run: echo "ERROR: Testing stage failed!"
 
-  # Stage 2: Build and Push Docker Image
+
+  # ==========================================
+  # STAGE 2: BUILD AND PUSH DOCKER IMAGE
+  # ==========================================
   docker-build:
     name: Build and Push Docker Image
     runs-on: ubuntu-latest
@@ -49,8 +64,7 @@ jobs:
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # Check DockerHub Secrets
-      - name: Check DockerHub Secrets
+      - name: Validate DockerHub Secrets
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -65,16 +79,14 @@ jobs:
             exit 1
           fi
 
-          echo "Both DockerHub secrets are available!"
+          echo "DockerHub secrets are available!"
 
-      # Login to DockerHub
       - name: Login to DockerHub
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # Build and Push Docker Image
       - name: Build and Push Docker Image
         uses: docker/build-push-action@v6
         with:
@@ -86,11 +98,14 @@ jobs:
 
       - name: Report Docker Build Failure
         if: failure()
-        run: 'echo "ERROR: Docker build or push failed!"'
+        run: echo "ERROR: Docker build or push failed!"
 
-  # Stage 3: Deploy to AWS EC2
+
+  # ==========================================
+  # STAGE 3: DEPLOY APPLICATION TO AWS EC2
+  # ==========================================
   deploy:
-    name: Deploy to AWS EC2
+    name: Deploy Application to AWS EC2
     runs-on: ubuntu-latest
     needs: docker-build
     timeout-minutes: 15
@@ -98,41 +113,105 @@ jobs:
     steps:
       - name: Deploy Application to EC2
         uses: appleboy/ssh-action@v1.2.2
+
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           IMAGE_TAG: ${{ github.sha }}
+
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USERNAME }}
           key: ${{ secrets.EC2_SSH_KEY }}
+
           timeout: 30s
           command_timeout: 5m
+
           envs: DOCKERHUB_USERNAME,DOCKERHUB_TOKEN,IMAGE_TAG
+
           script: |
             set -Eeuo pipefail
 
             IMAGE="$DOCKERHUB_USERNAME/node-app:$IMAGE_TAG"
 
+            PREVIOUS_IMAGE=""
+
+            # ==================================
+            # ROLLBACK FUNCTION
+            # ==================================
+            rollback() {
+              STATUS="${1:-1}"
+
+              trap - ERR
+
+              echo "ERROR: Deployment failed!"
+              echo "Starting rollback..."
+
+              docker rm -f node-app >/dev/null 2>&1 || true
+
+              if [ -n "$PREVIOUS_IMAGE" ]; then
+
+                echo "Restoring previous image: $PREVIOUS_IMAGE"
+
+                if docker run -d \
+                  --name node-app \
+                  --restart unless-stopped \
+                  -p 80:3000 \
+                  "$PREVIOUS_IMAGE"; then
+
+                  echo "Previous application restored."
+
+                else
+                  echo "ERROR: Rollback failed!"
+                fi
+
+              else
+                echo "No previous image available for rollback."
+              fi
+
+              exit "$STATUS"
+            }
+
+            # Automatically rollback on command failures
+            trap 'rollback $?' ERR
+
+            # ==================================
+            # DOCKERHUB LOGIN
+            # ==================================
             echo "Logging in to DockerHub..."
 
             echo "$DOCKERHUB_TOKEN" | docker login \
               --username "$DOCKERHUB_USERNAME" \
               --password-stdin
 
-            echo "Pulling Docker image..."
+            # ==================================
+            # PULL NEW IMAGE
+            # ==================================
+            echo "Pulling new Docker image..."
+
             docker pull "$IMAGE"
 
-            PREVIOUS_IMAGE=""
+            echo "Logging out from DockerHub..."
 
+            docker logout
+
+            # ==================================
+            # SAVE PREVIOUS IMAGE
+            # ==================================
             if docker container inspect node-app >/dev/null 2>&1; then
+
               PREVIOUS_IMAGE=$(docker inspect \
                 --format='{{.Config.Image}}' node-app)
 
               echo "Previous image: $PREVIOUS_IMAGE"
+
               docker rm -f node-app
+
             fi
 
+            # ==================================
+            # START NEW APPLICATION
+            # ==================================
             echo "Starting new application..."
 
             docker run -d \
@@ -141,41 +220,51 @@ jobs:
               -p 80:3000 \
               "$IMAGE"
 
+            # ==================================
+            # APPLICATION HEALTH CHECK
+            # ==================================
             echo "Checking application health..."
 
             HEALTHY=false
 
             for i in $(seq 1 12); do
-              if curl -fsS http://localhost/health >/dev/null; then
+
+              if curl -fsS \
+                http://127.0.0.1/health >/dev/null; then
+
                 HEALTHY=true
+                echo "Application is healthy!"
                 break
+
               fi
+
+              echo "Waiting for application... Attempt $i/12"
 
               sleep 5
+
             done
 
-            if [ "$HEALTHY" = true ]; then
-              echo "Deployment successful!"
-            else
-              echo "Health check failed. Rolling back..."
+            # ==================================
+            # ROLLBACK IF HEALTH CHECK FAILS
+            # ==================================
+            if [ "$HEALTHY" != true ]; then
 
-              docker rm -f node-app || true
+              echo "ERROR: Application health check failed!"
 
-              if [ -n "$PREVIOUS_IMAGE" ]; then
-                docker run -d \
-                  --name node-app \
-                  --restart unless-stopped \
-                  -p 80:3000 \
-                  "$PREVIOUS_IMAGE"
+              rollback 1
 
-                echo "Previous application restored."
-              else
-                echo "No previous image available."
-              fi
-
-              exit 1
             fi
+
+            # ==================================
+            # DEPLOYMENT SUCCESS
+            # ==================================
+            trap - ERR
+
+            echo "================================"
+            echo "DEPLOYMENT SUCCESSFUL!"
+            echo "Image: $IMAGE"
+            echo "================================"
 
       - name: Report Deployment Failure
         if: failure()
-        run: 'echo "ERROR: EC2 deployment failed!"'
+        run: echo "ERROR: EC2 deployment failed!"
