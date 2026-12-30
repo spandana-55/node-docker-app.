@@ -31,10 +31,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: npm
 
       - name: Install Dependencies
-        run: npm ci
+        run: npm install
 
       - name: Run Application Tests
         run: npm test
@@ -44,9 +43,7 @@ jobs:
 
       - name: Report Test Failure
         if: failure()
-        run: |
-          echo "ERROR: Testing stage failed!"
-
+        run: echo "ERROR: Testing stage failed!"
 
   # ==========================================
   # STAGE 2: BUILD AND PUSH DOCKER IMAGE
@@ -98,9 +95,7 @@ jobs:
 
       - name: Report Docker Build Failure
         if: failure()
-        run: |
-          echo "ERROR: Docker build or push failed!"
-
+        run: echo "ERROR: Docker build or push failed!"
 
   # ==========================================
   # STAGE 3: DEPLOY APPLICATION TO AWS EC2
@@ -134,7 +129,6 @@ jobs:
             IMAGE="$DOCKERHUB_USERNAME/node-app:$IMAGE_TAG"
             PREVIOUS_IMAGE=""
 
-            # ROLLBACK FUNCTION
             rollback() {
               STATUS="${1:-1}"
               trap - ERR
@@ -165,21 +159,18 @@ jobs:
 
             trap 'rollback $?' ERR
 
-            # DOCKERHUB LOGIN
             echo "Logging in to DockerHub..."
 
             echo "$DOCKERHUB_TOKEN" | docker login \
               --username "$DOCKERHUB_USERNAME" \
               --password-stdin
 
-            # PULL IMAGE
             echo "Pulling Docker image..."
 
             docker pull "$IMAGE"
 
             docker logout
 
-            # SAVE PREVIOUS IMAGE
             if docker container inspect node-app >/dev/null 2>&1; then
               PREVIOUS_IMAGE=$(docker inspect \
                 --format='{{.Config.Image}}' node-app)
@@ -189,7 +180,6 @@ jobs:
               docker rm -f node-app
             fi
 
-            # START NEW APPLICATION
             echo "Starting new application..."
 
             docker run -d \
@@ -198,7 +188,6 @@ jobs:
               -p 80:3000 \
               "$IMAGE"
 
-            # HEALTH CHECK
             echo "Checking application health..."
 
             HEALTHY=false
@@ -214,21 +203,15 @@ jobs:
               sleep 5
             done
 
-            # ROLLBACK ON HEALTH CHECK FAILURE
-            if [ "$HEALTHY" != true ]; then
-              echo "Health check failed!"
-              rollback 1
-            fi
+            if [
+   
+    
+        
+       
+            
+               
 
-            # DEPLOYMENT SUCCESS
-            trap - ERR
+           
 
-            echo "================================"
-            echo "DEPLOYMENT SUCCESSFUL!"
-            echo "Image: $IMAGE"
-            echo "================================"
-
-      - name: Report Deployment Failure
-        if: failure()
-        run: |
-          echo "ERROR: EC2 deployment failed!"
+           
+            
